@@ -491,7 +491,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
 
         # ✏️  Edit these, then run:  python3 table_extractor_v2.py
-        IMAGE_PATH = "test_1.png"
+        IMAGE_PATH = "test.png"
         N_TABLES   = 1
         OUTPUT_DIR = "output"
         JSON_PATH  = f"{OUTPUT_DIR}/structure.json"
