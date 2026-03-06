@@ -74,11 +74,13 @@ def _detect_rects(
         if w >= min_w and h >= min_h and w * h >= min_area:
             rects.append((x, y, w, h))
 
-    # Deduplicate (±5px tolerance)
+    # Deduplicate — tolerance is 0.5% of image diagonal (scale-relative)
+    diag = (img.shape[0]**2 + img.shape[1]**2) ** 0.5
+    tol  = max(2, int(diag * 0.005))
     unique = []
     for r in rects:
-        if not any(abs(r[0]-u[0])<=5 and abs(r[1]-u[1])<=5 and
-                   abs(r[2]-u[2])<=5 and abs(r[3]-u[3])<=5 for u in unique):
+        if not any(abs(r[0]-u[0])<=tol and abs(r[1]-u[1])<=tol and
+                   abs(r[2]-u[2])<=tol and abs(r[3]-u[3])<=tol for u in unique):
             unique.append(r)
     return unique
 
@@ -94,8 +96,17 @@ def _safe_crop(img, rect, pad=2):
 # PHASE 2 — Table Extraction
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _n_biggest(rects, n):
-    return sorted(rects, key=lambda r: r[2]*r[3], reverse=True)[:n]
+def _n_biggest(rects, n, img_w, img_h, max_ratio=0.85):
+    """
+    Return n biggest rects by area, excluding page-border rects
+    (those whose width OR height exceeds max_ratio of the image dimension).
+    """
+    filtered = [
+        r for r in rects
+        if r[2] < img_w * max_ratio
+        and r[3] < img_h * max_ratio
+    ]
+    return sorted(filtered, key=lambda r: r[2]*r[3], reverse=True)[:n]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -109,12 +120,19 @@ def _approx(a, b, tol):
 def _assign_row_labels(cells: list, tol: int) -> dict:
     """
     Group cells by y-band (top → bottom) → row 1, 2, 3 ...
+    Tolerance is the larger of coord_tol or 1% of the max y-span.
     Returns { rect: row_number }
     """
+    if not cells:
+        return {}
+
+    y_span   = max(r[1] for r in cells) - min(r[1] for r in cells)
+    y_tol    = max(tol, int(y_span * 0.01))
+
     sorted_cells = sorted(cells, key=lambda r: r[1])
     bands, labels = [], {}
     for r in sorted_cells:
-        if bands and _approx(r[1], bands[-1][0][1], tol):
+        if bands and _approx(r[1], bands[-1][0][1], y_tol):
             bands[-1].append(r)
         else:
             bands.append([r])
@@ -127,12 +145,20 @@ def _assign_row_labels(cells: list, tol: int) -> dict:
 def _assign_col_labels(cells: list, tol: int) -> dict:
     """
     Group cells by x-band (left → right) → col 1, 2, 3 ...
+    Tolerance is the larger of coord_tol or 1% of the max x-span,
+    so col grouping stays robust across different image scales.
     Returns { rect: col_number }
     """
+    if not cells:
+        return {}
+
+    x_span   = max(r[0] for r in cells) - min(r[0] for r in cells)
+    x_tol    = max(tol, int(x_span * 0.01))
+
     sorted_cells = sorted(cells, key=lambda r: r[0])
     bands, labels = [], {}
     for r in sorted_cells:
-        if bands and _approx(r[0], bands[-1][0][0], tol):
+        if bands and _approx(r[0], bands[-1][0][0], x_tol):
             bands[-1].append(r)
         else:
             bands.append([r])
@@ -221,7 +247,8 @@ def extract_to_json(
 
     img         = _load(image_path)
     all_rects   = _detect_rects(img, min_area, min_w, min_h, h_scale, v_scale)
-    table_rects = _n_biggest(all_rects, n_tables)
+    ih, iw      = img.shape[:2]
+    table_rects = _n_biggest(all_rects, n_tables, iw, ih)
 
     print(f" Rects found     : {len(all_rects)}")
     print(f" Tables selected : {len(table_rects)}")
@@ -292,6 +319,10 @@ def crop_from_json(
         table_dir.mkdir(parents=True, exist_ok=True)
         print(f"\n  Table {t_idx}  ({len(table['structure'])} boxes)")
 
+        # Save the full table crop
+        tr_crop = _safe_crop(img, (0, 0, tr["w"], tr["h"]), pad=0)
+        cv2.imwrite(str(table_dir / f"x{tr['x']}_y{tr['y']}_w{tr['w']}_h{tr['h']}.jpg"), tr_crop)
+
         for key, meta in table["structure"].items():
             # Parse dimensions from key
             parts = {}
@@ -326,7 +357,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
 
         # ✏️  Edit these, then run:  python3 table_extractor_v2.py
-        IMAGE_PATH = "your_image.jpg"
+        IMAGE_PATH = "/Users/chromeblood/audit_checker/audit_checker/Agents/data/bmr-batch-1/BMR_batch_1_page-0045.jpg"
         N_TABLES   = 1
         OUTPUT_DIR = "output"
         JSON_PATH  = f"{OUTPUT_DIR}/structure.json"
