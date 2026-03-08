@@ -334,7 +334,43 @@ def crop_from_json(
             out_path = table_dir / f"{key}.jpg"
             cv2.imwrite(str(out_path), crop)
 
-    # ── Directory map ─────────────────────────────────────────────────────────
+    # ── Portion extraction ───────────────────────────────────────────────────
+    # Portions are the vertical strips of the FULL image between tables.
+    # portion_1 : top of image   → top of table 1
+    # portion_N : bottom of table N-1 → top of table N
+    # portion_last : bottom of last table → bottom of image
+    full_img  = _load(structure[0]["image_path"] if not image_path else image_path)
+    img_h     = full_img.shape[0]
+    img_w     = full_img.shape[1]
+
+    # Collect table rects sorted top→bottom
+    table_rects_sorted = sorted(
+        [t["table_rect"] for t in structure],
+        key=lambda r: r["y"]
+    )
+
+    # Build boundary list: [0, t1.y, t1.y+h, t2.y, t2.y+h, ..., img_h]
+    boundaries = [0]
+    for tr in table_rects_sorted:
+        boundaries.append(tr["y"])
+        boundaries.append(tr["y"] + tr["h"])
+    boundaries.append(img_h)
+
+    # Save each strip between consecutive boundaries as portion_N.jpg
+    portion_idx = 1
+    out_root    = Path(output_dir)
+    for i in range(0, len(boundaries) - 1, 1):
+        y1 = boundaries[i]
+        y2 = boundaries[i + 1]
+        if y2 <= y1:
+            continue
+        strip = full_img[y1:y2, 0:img_w]
+        if strip.size == 0:
+            continue
+        out_path = out_root / f"portion_{portion_idx}.jpg"
+        cv2.imwrite(str(out_path), strip)
+        print(f"  portion_{portion_idx}.jpg  y={y1}→{y2}  ({y2-y1}px tall)")
+        portion_idx += 1
     print(f"\n{'='*60}")
     print(f" Directory Map  →  {output_dir}/")
     print(f"{'='*60}")
@@ -357,7 +393,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
 
         # ✏️  Edit these, then run:  python3 table_extractor_v2.py
-        IMAGE_PATH = "/Users/chromeblood/audit_checker/audit_checker/Agents/data/bmr-batch-1/BMR_batch_1_page-0045.jpg"
+        IMAGE_PATH = "your_image.jpg"
         N_TABLES   = 1
         OUTPUT_DIR = "output"
         JSON_PATH  = f"{OUTPUT_DIR}/structure.json"
